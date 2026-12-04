@@ -55,8 +55,9 @@ describe("player helpers", () => {
     const voices = [
       { name: "Basic", lang: "en-US", voiceURI: "1", default: true, localService: true },
       { name: "Samantha", lang: "en-US", voiceURI: "2", default: false, localService: true },
+      { name: "Google US English", lang: "en-US", voiceURI: "3", default: false, localService: false },
     ] as SpeechSynthesisVoice[];
-    expect(pickBestVoice(voices)?.name).toBe("Samantha");
+    expect(pickBestVoice(voices)?.name).toBe("Google US English");
     expect(pickBestVoice([])).toBeNull();
   });
 });

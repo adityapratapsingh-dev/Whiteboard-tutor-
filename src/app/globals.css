@@ -892,6 +892,103 @@ a {
   box-shadow: none;
 }
 
+.board {
+  transition: box-shadow 0.55s ease;
+}
+
+.board.is-speaking {
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--line), 0 0 38px rgba(245, 194, 107, 0.15);
+}
+
+/* The piece of chalk Lumen is holding. It follows the action being drawn. */
+.tutor-hand {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  width: 64px;
+  height: 72px;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: 5px 6px;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 10px 16px rgba(0, 0, 0, 0.35));
+}
+
+.tutor-hand-glow {
+  position: absolute;
+  left: 5px;
+  top: 6px;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(245, 194, 107, 0.55), rgba(245, 194, 107, 0) 68%);
+  opacity: 0.75;
+}
+
+.tutor-hand-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.chalk-shadow {
+  fill: rgba(0, 0, 0, 0.22);
+}
+
+.chalk-body {
+  fill: var(--chalk-fill, #f7ead1);
+  stroke: var(--chalk-edge, rgba(83, 62, 33, 0.45));
+  stroke-width: 1.2;
+}
+
+.chalk-highlight {
+  stroke: rgba(255, 255, 255, 0.45);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.chalk-tip {
+  fill: var(--chalk-tip, var(--amber));
+}
+
+.chalk-glow {
+  fill: var(--chalk-tip, var(--amber));
+  filter: blur(3px);
+  opacity: 0.75;
+}
+
+.chalk-trail {
+  fill: none;
+  stroke: var(--chalk-tip, var(--amber));
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  opacity: 0.22;
+}
+
+.board[data-theme="paper"] .tutor-hand {
+  --chalk-fill: #4f3f2b;
+  --chalk-edge: rgba(255, 255, 255, 0.35);
+  --chalk-tip: #c2742a;
+}
+
+.tutor-hand.is-speaking .tutor-hand-glow {
+  animation: handGlow 1.9s ease-in-out infinite;
+}
+
+.tutor-hand.is-writing .chalk-tip {
+  animation: chalkPulse 0.7s ease-in-out infinite;
+}
+
+.tutor-hand.is-writing .chalk-trail {
+  animation: chalkTrail 1.2s ease-in-out infinite;
+}
+
+.tutor-hand.is-resting .tutor-hand-svg {
+  animation: handRest 4.5s ease-in-out infinite;
+}
+
 .board-surface {
   position: absolute;
   inset: 0;
@@ -1229,12 +1326,35 @@ a {
 
 .caption-label {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding-top: 2px;
   font-size: 8.5px;
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--amber);
+}
+
+.voice-wave {
+  width: 24px;
+  height: 10px;
+  overflow: visible;
+}
+
+.voice-wave path {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-dasharray: 6 4;
+  animation: voiceWave 1.15s linear infinite;
+}
+
+.caption-bar.is-speaking {
+  border-color: rgba(245, 194, 107, 0.28);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.32), 0 0 26px rgba(245, 194, 107, 0.08);
 }
 
 .caption-bar p {
@@ -2228,6 +2348,30 @@ kbd {
   to {
     transform: rotate(360deg);
   }
+}
+
+@keyframes handRest {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes handGlow {
+  0%, 100% { opacity: 0.5; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+@keyframes chalkPulse {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
+}
+
+@keyframes chalkTrail {
+  0%, 100% { opacity: 0.12; }
+  50% { opacity: 0.32; }
+}
+
+@keyframes voiceWave {
+  to { stroke-dashoffset: -20; }
 }
 
 @keyframes pulse {

@@ -125,6 +125,22 @@ export class BoardEngine {
   private fontCache: Record<string, string> = {};
   private fitted = false;
   private onCamera?: (cam: Camera) => void;
+  private handEl: HTMLElement | null = null;
+  private speaking = false;
+  private awake = false;
+  private hand = {
+    x: 0,
+    y: 0,
+    prevX: 0,
+    prevY: 0,
+    angle: -18,
+    key: "",
+    fromX: 0,
+    fromY: 0,
+    travelStart: 0,
+    travelDur: 1,
+    init: false,
+  };
 
   camera: Camera = { x: BOARD_W / 2, y: BOARD_H / 2, zoom: 1 };
 
@@ -147,11 +163,28 @@ export class BoardEngine {
     this.onCamera = cb;
   }
 
+  attachHand(el: HTMLElement | null) {
+    this.handEl = el;
+    this.invalidate();
+  }
+
+  setSpeaking(speaking: boolean) {
+    this.speaking = speaking;
+    this.activeUntil = Math.max(this.activeUntil, now() + (speaking ? 1200 : 600));
+    this.invalidate();
+  }
+
+  setAwake(awake: boolean) {
+    this.awake = awake;
+    this.activeUntil = Math.max(this.activeUntil, now() + 600);
+    this.invalidate();
+  }
+
   start() {
     if (this.raf) return;
     const tick = () => {
       this.raf = requestAnimationFrame(tick);
-      if (!this.dirty && !this.camAnim && !this.live && now() >= this.activeUntil) {
+      if (!this.dirty && !this.camAnim && !this.live && !this.speaking && now() >= this.activeUntil) {
         if (this.activeUntil > 0) {
           this.activeUntil = 0;
           this.dirty = true;
@@ -425,6 +458,7 @@ export class BoardEngine {
     this.ctx.clearRect(0, 0, this.w, this.h);
     this.paint(this.ctx, this.w, this.h, this.camera, t, false);
     this.syncLatex(t);
+    this.syncHand(t);
     this.dirty = false;
   }
 
@@ -532,6 +566,192 @@ export class BoardEngine {
     ctx.restore();
 
     ctx.restore();
+  }
+
+  /** Move the visible piece of chalk to the action currently being drawn. */
+  private syncHand(t: number) {
+    const el = this.handEl;
+    if (!el) return;
+    if (this.reduced) {
+      el.style.opacity = "0";
+      el.classList.remove("is-writing", "is-speaking", "is-resting");
+      return;
+    }
+
+    const items = this.visibleItems(t, false).filter((item) => item.action.op !== "clear");
+    let active: AiItem | null = null;
+    let activeP = 0;
+    for (const item of items) {
+      if (item.action.op === "focus") continue;
+      const p = (t - item.at) / item.duration;
+      if (p > 0 && p < 1) {
+        active = item;
+        activeP = p;
+        break;
+      }
+    }
+
+    let target: [number, number] | null = null;
+    let key = "";
+    if (active) {
+      target = this.handPoint(active.action, activeP);
+      key = `active-${this.items.indexOf(active)}`;
+    } else if (this.speaking) {
+      const focus = [...items].reverse().find((item) => item.action.op === "focus" && t - item.at < 1000);
+      if (focus && focus.action.op === "focus") {
+        target = this.toScreen(focus.action.x, focus.action.y, this.camera, this.w, this.h);
+        key = `focus-${this.items.indexOf(focus)}`;
+      } else {
+        const last = [...items].reverse().find((item) => item.action.op !== "focus");
+        if (last) {
+          target = this.handPoint(last.action, 1);
+          key = `rest-${this.items.indexOf(last)}`;
+        } else {
+          target = [this.w * 0.26, this.h * 0.3];
+          key = "rest";
+        }
+      }
+    } else if (this.awake) {
+      const last = [...items].reverse().find((item) => item.action.op !== "focus");
+      if (last) {
+        target = this.handPoint(last.action, 1);
+        key = `idle-${this.items.indexOf(last)}`;
+      }
+    }
+
+    if (!target) {
+      el.style.opacity = "0";
+      el.classList.remove("is-writing", "is-speaking", "is-resting");
+      return;
+    }
+
+    if (!this.hand.init) {
+      this.hand.init = true;
+      this.hand.x = target[0];
+      this.hand.y = target[1];
+      this.hand.prevX = this.hand.x;
+      this.hand.prevY = this.hand.y;
+      this.hand.key = key;
+      this.hand.travelStart = t;
+      this.hand.travelDur = 1;
+    } else if (this.hand.key !== key) {
+      this.hand.key = key;
+      this.hand.fromX = this.hand.x;
+      this.hand.fromY = this.hand.y;
+      this.hand.travelStart = t;
+      this.hand.travelDur = active ? 380 : 560;
+    }
+
+    const idle = !active && this.speaking;
+    const resting = !active && !this.speaking && this.awake;
+    const targetX = target[0] + (idle ? Math.sin(t / 900) * 2.5 : 0);
+    const targetY = target[1] + (idle ? Math.cos(t / 1100) * 2 : 0);
+    const travel = Math.min(1, Math.max(0, (t - this.hand.travelStart) / this.hand.travelDur));
+    if (travel < 1) {
+      const e = easeInOut(travel);
+      this.hand.x = this.hand.fromX + (targetX - this.hand.fromX) * e;
+      this.hand.y = this.hand.fromY + (targetY - this.hand.fromY) * e - Math.sin(e * Math.PI) * 12;
+    } else {
+      this.hand.x += (targetX - this.hand.x) * 0.45;
+      this.hand.y += (targetY - this.hand.y) * 0.45;
+    }
+
+    const dx = this.hand.x - this.hand.prevX;
+    this.hand.angle = -18 + Math.max(-12, Math.min(12, dx * 0.9));
+    this.hand.prevX = this.hand.x;
+    this.hand.prevY = this.hand.y;
+
+    el.style.opacity = String(active ? 1 : this.speaking ? 0.92 : resting ? 0.45 : 0);
+    el.style.transform = `translate3d(${this.hand.x - 5}px, ${this.hand.y - 6}px, 0) rotate(${this.hand.angle}deg)`;
+    el.classList.toggle("is-writing", !!active);
+    el.classList.toggle("is-speaking", idle);
+    el.classList.toggle("is-resting", resting);
+  }
+
+  private perimeterPoint(x: number, y: number, w: number, h: number, progress: number): [number, number] {
+    const perimeter = 2 * (w + h);
+    let d = Math.max(0, Math.min(1, progress)) * perimeter;
+    if (d <= w) return [x + d, y];
+    d -= w;
+    if (d <= h) return [x + w, y + d];
+    d -= h;
+    if (d <= w) return [x + w - d, y + h];
+    d -= w;
+    return [x, y + h - d];
+  }
+
+  /** Screen-space position of the chalk tip for a given action and reveal. */
+  private handPoint(action: BoardAction, progress: number): [number, number] {
+    const cam = this.camera;
+    const e = easeOut(Math.max(0, Math.min(1, progress)));
+    const screen = (x: number, y: number): [number, number] => this.toScreen(x, y, cam, this.w, this.h);
+
+    switch (action.op) {
+      case "arrow": {
+        const points = arrowPoints(action.from, action.to, action.curve).map(([x, y]) => screen(x, y));
+        const part = partialPolyline(points, e);
+        return part[part.length - 1] ?? screen(action.from[0], action.from[1]);
+      }
+      case "line": {
+        const points = [screen(action.from[0], action.from[1]), screen(action.to[0], action.to[1])];
+        const part = partialPolyline(points, e);
+        return part[part.length - 1] ?? points[0];
+      }
+      case "polygon":
+      case "path": {
+        if (!action.points.length) return [this.w / 2, this.h / 2];
+        const points = action.points.map(([x, y]) => screen(x, y));
+        const closed = action.op === "polygon" || (action.op === "path" && action.closed);
+        if (closed) points.push(points[0]);
+        const part = partialPolyline(points, e);
+        return part[part.length - 1] ?? points[0];
+      }
+      case "circle":
+      case "ellipse": {
+        const [sx, sy] = screen(action.x, action.y);
+        const rx = (action.op === "circle" ? action.r : action.rx) * cam.zoom;
+        const ry = (action.op === "circle" ? action.r : action.ry) * cam.zoom;
+        const angle = -Math.PI / 2 + Math.PI * 2 * e;
+        return [sx + Math.cos(angle) * rx, sy + Math.sin(angle) * ry];
+      }
+      case "rect": {
+        let x = action.x;
+        let y = action.y;
+        let rw = action.w;
+        let rh = action.h;
+        if (rw < 0) {
+          x += rw;
+          rw = -rw;
+        }
+        if (rh < 0) {
+          y += rh;
+          rh = -rh;
+        }
+        const [sx, sy] = screen(x, y);
+        return this.perimeterPoint(sx, sy, rw * cam.zoom, rh * cam.zoom, e);
+      }
+      case "plot": {
+        const [bx, by] = screen(action.box[0], action.box[1]);
+        return [bx + action.box[2] * cam.zoom * e, by + action.box[3] * cam.zoom * 0.5];
+      }
+      case "text": {
+        const [sx, sy] = screen(action.x, action.y);
+        const width = Math.min(620, action.text.length * action.size * 0.5) * cam.zoom;
+        return [sx + width * e, sy];
+      }
+      case "table": {
+        const [sx, sy] = screen(action.x, action.y);
+        return [sx + Math.min(620, action.cols.length * 170) * cam.zoom * e, sy + 24 * cam.zoom];
+      }
+      case "highlight": {
+        const [sx, sy] = screen(action.x, action.y);
+        return [sx + action.w * cam.zoom * e, sy + action.h * cam.zoom * 0.5];
+      }
+      default: {
+        const anchor = anchorOf(action);
+        return anchor ? screen(anchor[0], anchor[1]) : [this.w / 2, this.h / 2];
+      }
+    }
   }
 
   private visibleItems(time: number, exportMode: boolean): AiItem[] {
@@ -1113,6 +1333,7 @@ export class BoardEngine {
 
   destroy() {
     this.stop();
+    this.handEl = null;
     for (const el of this.latex.values()) el.remove();
     this.latex.clear();
     this.strokes = [];

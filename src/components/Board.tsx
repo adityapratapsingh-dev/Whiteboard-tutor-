@@ -98,12 +98,15 @@ function Icon({ name }: { name: string }) {
 const Board = forwardRef<BoardHandle, {
   theme: BoardThemeId;
   reducedMotion: boolean;
+  speaking?: boolean;
+  awake?: boolean;
   onToast?: (message: string) => void;
-}>(function Board({ theme, reducedMotion, onToast }, ref) {
+}>(function Board({ theme, reducedMotion, speaking = false, awake = false, onToast }, ref) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const handRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<BoardEngine | null>(null);
   const [tool, setTool] = useState<Tool>("pen");
   const [color, setColor] = useState<(typeof COLORS)[number]>("chalk");
@@ -130,6 +133,7 @@ const Board = forwardRef<BoardHandle, {
     const overlay = overlayRef.current;
     if (!canvas || !overlay) return;
     const engine = new BoardEngine(canvas, overlay, theme);
+    engine.attachHand(handRef.current);
     engineRef.current = engine;
     engine.onCameraChange((cam) => setZoom(cam.zoom));
     engine.start();
@@ -151,6 +155,14 @@ const Board = forwardRef<BoardHandle, {
   useEffect(() => {
     engineRef.current?.setReducedMotion(reducedMotion);
   }, [reducedMotion]);
+
+  useEffect(() => {
+    engineRef.current?.setSpeaking(speaking);
+  }, [speaking]);
+
+  useEffect(() => {
+    engineRef.current?.setAwake(awake);
+  }, [awake]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -301,8 +313,10 @@ const Board = forwardRef<BoardHandle, {
         if (previous.length) engine.addActions(previous, { instant: true });
         const current = steps[index]?.board ?? [];
         const estimated = speechMs ?? estimateSpeechMs(steps[index]?.say ?? "", 1);
-        const gap = Math.max(240, Math.min(900, estimated / Math.max(2, current.length + 1)));
-        engine.addActions(current, { instant: !animate, gapMs: gap });
+        // Let the voice lead. Spread the drawing across the narration instead
+        // of dumping every stroke in the first second.
+        const gap = Math.max(380, Math.min(1800, (estimated * 0.8) / Math.max(1, current.length)));
+        engine.addActions(current, { instant: !animate, gapMs: gap, startDelay: 480 });
       },
       clearAi: () => engineRef.current?.clearAi(),
       fit: () => engineRef.current?.fit(true),
@@ -338,7 +352,7 @@ const Board = forwardRef<BoardHandle, {
   const palette: Palette = THEMES[theme];
 
   return (
-    <div className="board" ref={wrapRef} data-tool={tool}>
+    <div className={`board ${speaking ? "is-speaking" : ""}`} ref={wrapRef} data-tool={tool} data-theme={theme}>
       <div className="board-surface" ref={surfaceRef}>
         <canvas
           ref={canvasRef}
@@ -351,6 +365,17 @@ const Board = forwardRef<BoardHandle, {
         />
         <div ref={overlayRef} className="board-latex-layer" aria-hidden="true" />
         <div className="board-noise" aria-hidden="true" />
+        <div ref={handRef} className="tutor-hand" data-no-export="true" aria-hidden="true">
+          <span className="tutor-hand-glow" />
+          <svg className="tutor-hand-svg" viewBox="0 0 64 72" fill="none" aria-hidden="true">
+            <path className="chalk-shadow" d="M12 11 L27 17 L54 56 L44 66 L8 29 Z" />
+            <path className="chalk-body" d="M10 8 L26 14 L52 54 L43 63 L6 24 Z" />
+            <path className="chalk-highlight" d="M17 16 L45 54" />
+            <path className="chalk-tip" d="M10 8 L6 24 L2 4 Z" />
+            <circle className="chalk-glow" cx="5" cy="6" r="3.4" />
+            <path className="chalk-trail" d="M5 6 C-2 17 1 30 12 37" />
+          </svg>
+        </div>
       </div>
 
       <div className="board-tools" role="toolbar" aria-label="Board tools">

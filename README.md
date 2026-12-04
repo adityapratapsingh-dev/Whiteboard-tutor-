@@ -10,7 +10,8 @@ Ask a question  ->  Groq plans a lesson  ->  the board draws it  ->  the voice e
 
 - **Animated whiteboard lessons.** Lines, circles, arrows, plots, tables, equations, highlights, stamps and handwriting are revealed in sync with the narration.
 - **Real 3D diagrams.** Molecules, the solar system, vectors, surfaces, graphs and custom object scenes rendered with three.js, with orbit controls and animated rotation.
-- **A human-sounding voice.** The browser's best natural voice is the default (free, no API calls). Groq's neural TTS is available as an upgrade when the key supports it.
+- **A human-sounding voice.** The browser's best natural voice is the default (free, no API calls). Narration is split into phrases with real breathing pauses, and math is rewritten into spoken words instead of symbols. Groq's warmer neural TTS is used automatically when the key supports it.
+- **A tutor who lives on the board.** A glowing piece of chalk follows every stroke, glides between ideas, points at the focus area, and rests with a soft pulse while the voice speaks. Drawings are spread across the narration instead of appearing all at once.
 - **Works without a key.** A hand-written preview library covers the quadratic formula, the sky, atoms, vectors, derivatives and 3D surfaces. Add a key and Lumen writes a new lesson for any question.
 - **Follow-up teaching.** "Build on this board" appends new steps to the current lesson and sends the board state back to the model.
 - **A real board.** Pen, eraser, pan, zoom, three themes (Midnight, Chalkboard, Paper), undo, clear, fit, PNG export, and full-screen.
@@ -48,7 +49,7 @@ You can also provide comma-separated keys in `GROQ_API_KEY`, or extra keys in `G
 npm run dev        # Next dev server on port 12000
 npm run build      # production build
 npm start          # production server on port 12000
-npm test           # 36 unit tests (vitest)
+npm test           # 39 unit tests (vitest)
 npm run typecheck  # tsc --noEmit
 ```
 
@@ -173,7 +174,7 @@ src/
     settings.ts            persisted preferences
     board/{engine,draw,theme}.ts
     scene/build.ts         three.js scene construction
-tests/                     expression, lesson, player, rate limit, Groq client
+tests/                     expression, lesson, player, voice, rate limit, Groq client
 ```
 
 ## API
@@ -232,7 +233,7 @@ The app is a normal Next.js app and deploys to Vercel, Fly, Render, or any Node 
 
 ## Notes and limits
 
-- Browser TTS voices vary by OS and browser. Lumen prefers `Natural`, `Neural`, `Siri`, `Samantha`, `Google` and `Microsoft` voices, then falls back to the default English voice.
+- Browser TTS voices vary by OS and browser. Lumen scores them by naturalness and prefers `Natural`, `Neural`, `Google`, `Samantha`, `Aria`, `Jenny`, `Serena` and similar voices, then falls back to the default English voice. The browser path also splits long narration into phrases and inserts short pauses, so it sounds less like a block of text being read.
 - Groq's free tier rotates models; Lumen discovers which models the key can use and caches the result for a few minutes.
 - The preview library is intentionally small. It is there so the app is useful before a key is added, not as a replacement for the model.
 - The board is a canvas, not a DOM whiteboard, so exported PNGs include AI ink, user ink, and LaTeX but not the HTML toolbar.

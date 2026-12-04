@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { estimateSpeechMs, pickBestVoice } from "./player";
+import { naturalSpeech, speechChunks } from "./voice";
 
 export type VoiceEngine = "browser" | "groq" | "off";
 export type SpeechSettings = {
@@ -17,8 +18,8 @@ export const DEFAULT_SPEECH: SpeechSettings = {
   engine: "browser",
   voiceURI: "",
   groqVoice: "Celeste-PlayAI",
-  rate: 0.98,
-  pitch: 1.02,
+  rate: 0.95,
+  pitch: 1.0,
   volume: 1,
 };
 
@@ -121,46 +122,110 @@ export function useSpeech(settings: SpeechSettings, apiKey: string, onGroqFallba
         }, ms);
         return;
       }
-      const utter = new SpeechSynthesisUtterance(args.text);
-      const voice = chosenVoice;
-      if (voice) {
-        utter.voice = voice;
-        utter.lang = voice.lang;
+
+      const chunks = speechChunks(args.text, 160);
+      if (!chunks.length) {
+        args.onStart?.();
+        args.onEnd?.();
+        return;
       }
-      utter.rate = Math.max(0.6, Math.min(1.4, s.rate));
-      utter.pitch = Math.max(0.7, Math.min(1.4, s.pitch));
-      utter.volume = Math.max(0, Math.min(1, s.volume));
+
+      const voice = chosenVoice;
+      let index = 0;
+      let started = false;
       let ended = false;
+
       const finish = () => {
         if (ended || run !== runRef.current) return;
         ended = true;
+        if (timerRef.current) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
         setSpeaking(false);
         args.onEnd?.();
       };
-      utter.onstart = () => {
-        if (run !== runRef.current) return;
-        setSpeaking(true);
-        args.onStart?.();
+
+      const next = () => {
+        if (run !== runRef.current || ended) return;
+        if (index >= chunks.length) {
+          finish();
+          return;
+        }
+        const chunk = chunks[index++];
+        const spoken = naturalSpeech(chunk.text);
+        if (!spoken) {
+          next();
+          return;
+        }
+        if (!started) {
+          started = true;
+          setSpeaking(true);
+          args.onStart?.();
+        }
+        const utter = new SpeechSynthesisUtterance(spoken);
+        if (voice) {
+          utter.voice = voice;
+          utter.lang = voice.lang;
+        }
+        utter.rate = Math.max(0.7, Math.min(1.2, s.rate));
+        utter.pitch = Math.max(0.8, Math.min(1.2, s.pitch));
+        utter.volume = Math.max(0, Math.min(1, s.volume));
+
+        let chunkDone = false;
+        const advance = () => {
+          if (chunkDone || run !== runRef.current || ended) return;
+          chunkDone = true;
+          if (timerRef.current) {
+            window.clearTimeout(timerRef.current);
+            timerRef.current = null;
+          }
+          window.setTimeout(() => {
+            if (run === runRef.current && !ended) next();
+          }, chunk.pause);
+        };
+
+        utter.onstart = () => {
+          if (run !== runRef.current) return;
+          if (!started) {
+            started = true;
+            setSpeaking(true);
+            args.onStart?.();
+          }
+        };
+        utter.onboundary = (event) => {
+          if (run !== runRef.current || typeof event.charIndex !== "number") return;
+          const frac = Math.min(1, event.charIndex / Math.max(1, spoken.length));
+          args.onBoundary?.(chunk.offset + Math.round(frac * chunk.text.length));
+        };
+        utter.onend = advance;
+        utter.onerror = (event) => {
+          if (run !== runRef.current) return;
+          if (event.error === "interrupted" || event.error === "canceled") return;
+          if (event.error === "not-allowed") {
+            finish();
+            return;
+          }
+          args.onError?.(event.error);
+          advance();
+        };
+
+        // A voice that never fires onend should not stall the lesson.
+        timerRef.current = window.setTimeout(advance, estimateSpeechMs(chunk.text, s.rate) + 2500);
+        try {
+          window.speechSynthesis.speak(utter);
+        } catch {
+          advance();
+        }
       };
-      utter.onboundary = (event) => {
-        if (run !== runRef.current) return;
-        if (typeof event.charIndex === "number") args.onBoundary?.(event.charIndex);
-      };
-      utter.onend = finish;
-      utter.onerror = (event) => {
-        if (run !== runRef.current) return;
-        if (event.error === "interrupted" || event.error === "canceled") return;
-        // Some Linux builds have no voices at all. Treat that as a silent step
-        // so the lesson still advances; the player has its own safety timer.
-        if (event.error !== "not-allowed") args.onError?.(event.error);
-        finish();
-      };
+
       try {
         window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utter);
       } catch {
-        finish();
+        // Some browsers throw while the queue is settling; the next speak
+        // still works, so this is intentionally ignored.
       }
+      next();
     },
     [chosenVoice],
   );
@@ -168,6 +233,7 @@ export function useSpeech(settings: SpeechSettings, apiKey: string, onGroqFallba
   const speakGroq = useCallback(
     async (args: SpeakArgs, run: number): Promise<boolean> => {
       const s = settingsRef.current;
+      const spoken = naturalSpeech(args.text) || args.text;
       try {
         const res = await fetch("/api/speak", {
           method: "POST",
@@ -175,7 +241,7 @@ export function useSpeech(settings: SpeechSettings, apiKey: string, onGroqFallba
             "Content-Type": "application/json",
             ...(apiKey ? { "x-groq-key": apiKey } : {}),
           },
-          body: JSON.stringify({ text: args.text, voice: s.groqVoice }),
+          body: JSON.stringify({ text: spoken, voice: s.groqVoice }),
         });
         if (!res.ok) return false;
         const blob = await res.blob();
@@ -185,6 +251,7 @@ export function useSpeech(settings: SpeechSettings, apiKey: string, onGroqFallba
         const audio = new Audio(url);
         audioRef.current = audio;
         audio.volume = Math.max(0, Math.min(1, s.volume));
+        audio.playbackRate = Math.max(0.8, Math.min(1.2, s.rate));
         let ended = false;
         const finish = () => {
           if (ended || run !== runRef.current) return;
