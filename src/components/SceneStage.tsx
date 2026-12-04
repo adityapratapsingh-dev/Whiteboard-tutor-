@@ -98,6 +98,26 @@ export default function SceneStage({
     warm.position.set(0, 3, 4);
     scene.add(warm);
 
+    // A few slow motes keep the 3D room from feeling like a frozen product shot.
+    const dustGeo = new THREE.BufferGeometry();
+    const dustPos: number[] = [];
+    for (let i = 0; i < 170; i++) {
+      dustPos.push((Math.random() - 0.5) * 26, Math.random() * 12 - 3, (Math.random() - 0.5) * 26);
+    }
+    dustGeo.setAttribute("position", new THREE.Float32BufferAttribute(dustPos, 3));
+    const dust = new THREE.Points(
+      dustGeo,
+      new THREE.PointsMaterial({
+        color: 0xa9c3ff,
+        size: 0.045,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+        sizeAttenuation: true,
+      }),
+    );
+    scene.add(dust);
+
     if (active.preset === "solar") {
       const starGeo = new THREE.BufferGeometry();
       const starPos: number[] = [];
@@ -154,6 +174,9 @@ export default function SceneStage({
       const dt = Math.min(0.05, clock.getDelta());
       const elapsed = clock.elapsedTime;
       built.update(dt, elapsed);
+      dust.rotation.y += dt * 0.018;
+      dust.position.y = Math.sin(elapsed * 0.22) * 0.22;
+      warm.intensity = 20 + Math.sin(elapsed * 0.85) * 2.4;
       controls.update();
       renderer.render(scene, camera);
     };

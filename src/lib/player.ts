@@ -70,33 +70,29 @@ export function spokenWordIndex(caption: string, charIndex: number): number {
   return tokens.length - 1;
 }
 
+/** Score system voices by how human they tend to sound, not by list order. */
+function voiceScore(voice: SpeechSynthesisVoice): number {
+  const name = voice.name.toLowerCase();
+  let score = 0;
+  if (/natural|neural/.test(name)) score += 100;
+  if (/premium|enhanced/.test(name)) score += 35;
+  if (/google/.test(name)) score += 80;
+  if (/samantha|aria|jenny|libby|sonia|serena|moira|karen|daniel|guy|zira|allison|ava|susan|tom/.test(name)) score += 60;
+  if (voice.default) score += 5;
+  if (/^en-us/i.test(voice.lang)) score += 8;
+  else if (/^en/i.test(voice.lang)) score += 4;
+  // Local voices are dependable, but the remote Google/neural voices are
+  // usually warmer. Prefer them while keeping local voices as a fallback.
+  if (voice.localService) score -= 15;
+  return score;
+}
+
 /** Pick a warm, natural-sounding system voice when the user has not chosen one. */
 export function pickBestVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
   if (!voices.length) return null;
   const english = voices.filter((v) => /^en/i.test(v.lang));
   const pool = english.length ? english : voices;
-  const preferred = [
-    /natural/i,
-    /neural/i,
-    /google\s+(us|uk)\s+english/i,
-    /samantha/i,
-    /aria/i,
-    /jenny/i,
-    /libby/i,
-    /sonia/i,
-    /guy/i,
-    /karen/i,
-    /moira/i,
-    /daniel/i,
-    /serena/i,
-    /zira/i,
-    /mark/i,
-  ];
-  for (const pattern of preferred) {
-    const found = pool.find((v) => pattern.test(v.name));
-    if (found) return found;
-  }
-  return pool.find((v) => v.default) ?? pool[0] ?? null;
+  return [...pool].sort((a, b) => voiceScore(b) - voiceScore(a))[0] ?? null;
 }
 
 export function formatClock(seconds: number): string {

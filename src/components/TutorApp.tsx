@@ -53,6 +53,7 @@ export default function TutorApp() {
   const safetyTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
   const lastEngineRef = useRef<"browser" | "groq">("browser");
+  const prevHasKeyRef = useRef<boolean | null>(null);
 
   const toast = useCallback((text: string, tone: Toast["tone"] = "info") => {
     const id = ++toastIdRef.current;
@@ -386,6 +387,19 @@ export default function TutorApp() {
   const captionTokens = useMemo(() => tokenizeCaption(caption), [caption]);
   const hasKey = !!settings.apiKey || serverKey;
   const reducedMotion = settings.reduceMotion || systemReduced;
+
+  // When a key appears mid-session, move the learner from the robotic system
+  // voice to the warm Groq voice automatically. An explicit browser choice is
+  // respected on later loads.
+  useEffect(() => {
+    if (!hydrated) return;
+    const was = prevHasKeyRef.current;
+    prevHasKeyRef.current = hasKey;
+    if (was === false && hasKey && settings.speech.engine === "browser" && !settings.speech.voiceURI) {
+      setSettings((s) => ({ ...s, speech: { ...s.speech, engine: "groq" } }));
+      toast("Neural voice on. Lumen will speak with the warmer Groq voice.", "info");
+    }
+  }, [hasKey, hydrated, settings.speech.engine, settings.speech.voiceURI, toast]);
   const voiceOn = settings.speech.engine !== "off";
   const statusLabel =
     status === "thinking" ? "thinking" : status === "speaking" ? "speaking" : status === "paused" ? "paused" : "ready";
@@ -503,7 +517,14 @@ export default function TutorApp() {
           </div>
 
           <div className="board-stage">
-            <Board ref={boardRef} theme={settings.theme} reducedMotion={reducedMotion} onToast={toast} />
+            <Board
+              ref={boardRef}
+              theme={settings.theme}
+              reducedMotion={reducedMotion}
+              speaking={status === "speaking"}
+              awake={!!lesson}
+              onToast={toast}
+            />
 
             {!lesson && !busy && (
               <div className="board-empty">
@@ -534,8 +555,15 @@ export default function TutorApp() {
             )}
 
             {lesson && (
-              <div className="caption-bar" aria-live="polite">
-                <span className="caption-label">{status === "paused" ? "paused" : "Lumen"}</span>
+              <div className={`caption-bar ${status === "speaking" ? "is-speaking" : ""}`} aria-live="polite">
+                <span className="caption-label">
+                  {status === "paused" ? "paused" : "Lumen"}
+                  {status === "speaking" && (
+                    <svg className="voice-wave" viewBox="0 0 28 12" aria-hidden="true">
+                      <path d="M1 6 Q4 0 7 6 T13 6 T19 6 T25 6" />
+                    </svg>
+                  )}
+                </span>
                 <p>
                   {captionTokens.map((token, i) => (
                     <span
