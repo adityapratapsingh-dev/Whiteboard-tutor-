@@ -74,7 +74,6 @@ export default function SettingsSheet({
       <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div className="sheet-head">
           <div>
-            <span className="eyebrow">Make it yours</span>
             <h2 id="settings-title">Settings</h2>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
@@ -232,6 +231,17 @@ export default function SettingsSheet({
               </section>
 
               <section className="setting-block">
+                <label className="toggle-row">
+                  <span>
+                    <strong>Captions</strong>
+                    <em>Show what Lumen is saying on the board.</em>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={settings.captions}
+                    onChange={(e) => patch({ captions: e.target.checked })}
+                  />
+                </label>
                 <label className="toggle-row">
                   <span>
                     <strong>Reduce motion</strong>

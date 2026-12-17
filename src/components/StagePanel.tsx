@@ -9,22 +9,16 @@ export default function StagePanel({
   stepIndex,
   scene,
   finished,
-  model,
-  demo,
   onSeek,
   onAsk,
-  onOpenSettings,
   onCloseStage,
 }: {
   lesson: Lesson | null;
   stepIndex: number;
   scene: SceneSpec | null;
   finished: boolean;
-  model: string;
-  demo: boolean;
   onSeek: (index: number) => void;
   onAsk: (question: string) => void;
-  onOpenSettings: () => void;
   onCloseStage?: () => void;
 }) {
   const [tab, setTab] = useState<"stage" | "notes">("stage");
@@ -66,8 +60,8 @@ export default function StagePanel({
             </div>
             {!scene && (
               <div className="stage-empty">
-                <span className="eyebrow">The third dimension</span>
-                <h3>Ask for something spatial.</h3>
+                <span className="eyebrow">3D</span>
+                <h3>Ask for a model.</h3>
                 <p>A molecule, a planet, a 3D graph, a force diagram. It appears here and you can orbit it.</p>
                 <div className="stage-empty-chips">
                   <button type="button" onClick={() => onAsk("Show me a carbon atom in 3D")}>a carbon atom</button>
@@ -129,21 +123,10 @@ export default function StagePanel({
                     the pen yourself.
                   </li>
                 </ol>
-                <button type="button" className="ghost-btn wide" onClick={onOpenSettings}>
-                  Set up your free Groq key
-                </button>
               </div>
             )}
           </div>
         )}
-      </div>
-
-      <div className="stage-foot">
-        <span className={`status-dot ${demo ? "demo" : "live"}`} />
-        <span>{demo ? "Preview lessons" : model.replace(/^openai\//, "")}</span>
-        <button type="button" className="text-btn" onClick={onOpenSettings}>
-          {demo ? "add key" : "settings"}
-        </button>
       </div>
     </aside>
   );

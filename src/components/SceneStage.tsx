@@ -11,10 +11,10 @@ const WELCOME_RAW = {
   preset: "custom",
   title: "A quiet corner of 3D space",
   objects: [
-    { type: "torus", position: [0, 1.5, 0], radius: 1.4, tube: 0.36, color: "#f5c26b", label: "ask for a 3D idea" },
+    { type: "torus", position: [0, 1.5, 0], radius: 1.4, tube: 0.36, color: "#f5c26b" },
     { type: "sphere", position: [2.9, 1.1, 0], radius: 0.7, color: "#8ab4ff" },
     { type: "box", position: [-2.7, 1.0, 0.4], size: [1.2, 1.2, 1.2], color: "#8ce3c3", wireframe: true },
-    { type: "arrow", from: [0, 0, 0], to: [2.2, 2.6, 0], color: "#ff8a7a", label: "imagine" },
+    { type: "arrow", from: [0, 0, 0], to: [2.2, 2.6, 0], color: "#ff8a7a" },
   ],
   camera: { position: [7, 5.5, 9], target: [0, 1, 0] },
   autoRotate: true,
@@ -161,7 +161,7 @@ export default function SceneStage({
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
     let raf = 0;
     let visible = true;
     const onVis = () => {
@@ -171,8 +171,9 @@ export default function SceneStage({
     const loop = () => {
       raf = requestAnimationFrame(loop);
       if (!visible) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const elapsed = clock.elapsedTime;
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const elapsed = timer.getElapsed();
       built.update(dt, elapsed);
       dust.rotation.y += dt * 0.018;
       dust.position.y = Math.sin(elapsed * 0.22) * 0.22;
@@ -187,6 +188,7 @@ export default function SceneStage({
       cancelAnimationFrame(raf);
       document.removeEventListener("visibilitychange", onVis);
       ro.disconnect();
+      timer.dispose();
       controls.dispose();
       built.dispose();
       scene.traverse((obj) => {

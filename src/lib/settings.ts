@@ -6,6 +6,7 @@ export type AppSettings = {
   speech: SpeechSettings;
   theme: BoardThemeId;
   reduceMotion: boolean;
+  captions: boolean;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -13,6 +14,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   speech: DEFAULT_SPEECH,
   theme: "midnight",
   reduceMotion: false,
+  captions: true,
 };
 
 const KEY = "lumen.settings.v1";

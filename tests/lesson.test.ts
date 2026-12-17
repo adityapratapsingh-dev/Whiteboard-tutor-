@@ -89,7 +89,8 @@ describe("preview lessons", () => {
   it.each(questions)("produces a usable lesson for %s", (question) => {
     const lesson: Lesson = demoLesson(question);
     expect(lesson.steps.length).toBeGreaterThanOrEqual(4);
-    expect(lesson.greeting).toContain("preview mode");
+    expect(lesson.greeting.length).toBeGreaterThan(20);
+    expect(lesson.greeting.toLowerCase()).not.toContain("preview mode");
     for (const step of lesson.steps) {
       expect(step.say.length).toBeGreaterThan(10);
       expect(step.caption.length).toBeGreaterThan(0);
