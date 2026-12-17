@@ -1,22 +1,23 @@
 # Lumen — the AI whiteboard tutor
 
-Lumen turns a question into a live, narrated lesson. It plans a short script, draws each step on a canvas whiteboard, writes the math, and opens a 3D scene when a flat picture isn't enough. It runs free in preview mode, and a free Groq API key unlocks lessons about anything.
+Lumen turns a spoken question into a live, narrated lesson. It plans a short script, draws each step on a canvas whiteboard, writes the math, and opens a 3D scene when a flat picture isn't enough. Everything is explained on the board itself — captions and voice, no chat panel. It runs free in preview mode, and a free Groq API key unlocks lessons about anything.
 
 ```
-Ask a question  ->  Groq plans a lesson  ->  the board draws it  ->  the voice explains it
+Tap the mic and ask  ->  Groq plans a lesson  ->  the board draws it  ->  the voice explains it
 ```
 
 ## What it does
 
 - **Animated whiteboard lessons.** Lines, circles, arrows, plots, tables, equations, highlights, stamps and handwriting are revealed in sync with the narration.
 - **Real 3D diagrams.** Molecules, the solar system, vectors, surfaces, graphs and custom object scenes rendered with three.js, with orbit controls and animated rotation.
+- **Talk to Lumen.** Tap the mic (or press `M`) and ask out loud. Voice input uses the browser's speech recognition, pauses the lesson first so the mic doesn't hear Lumen, and sends the question as soon as you stop talking. Typing still works in the same ask bar if a browser has no speech recognition.
 - **A human-sounding voice.** The browser's best natural voice is the default (free, no API calls). Narration is split into phrases with real breathing pauses, and math is rewritten into spoken words instead of symbols. Groq's warmer neural TTS is used automatically when the key supports it.
 - **A tutor who lives on the board.** A glowing piece of chalk follows every stroke, glides between ideas, points at the focus area, and rests with a soft pulse while the voice speaks. Drawings are spread across the narration instead of appearing all at once.
 - **Works without a key.** A hand-written preview library covers the quadratic formula, the sky, atoms, vectors, derivatives and 3D surfaces. Add a key and Lumen writes a new lesson for any question.
-- **Follow-up teaching.** "Build on this board" appends new steps to the current lesson and sends the board state back to the model.
+- **Follow-up teaching.** "Add to board" appends new steps to the current lesson and sends the board state back to the model. Ask the follow-up with the mic or the ask bar.
 - **A real board.** Pen, eraser, pan, zoom, three themes (Midnight, Chalkboard, Paper), undo, clear, fit, PNG export, and full-screen.
 - **A lesson notebook.** A step-by-step outline, progress, current step, and the takeaway.
-- **Small but useful details.** Keyboard shortcuts, reduced-motion support, optimistic UI, toasts, draft restore, and a responsive layout that collapses into a single column on phones.
+- **Small but useful details.** Keyboard shortcuts, reduced-motion support, toasts, and a responsive board-first layout that collapses into a single column on phones.
 
 ## Quick start
 
@@ -158,7 +159,7 @@ src/
     TutorApp.tsx           state machine: ask -> plan -> play -> follow-up
     Board.tsx              canvas surface, tools, playback, export
     SceneStage.tsx         three.js renderer, orbit controls, cleanup
-    ChatPanel.tsx          lesson log + composer + starter prompts
+    VoiceDock.tsx          mic + ask bar + "add to board" toggle
     StagePanel.tsx         3D stage / notebook tabs
     SettingsSheet.tsx      voice, board, key, shortcuts
     Toasts.tsx
@@ -169,6 +170,7 @@ src/
     demo.ts                six hand-written preview lessons
     player.ts              timing, captions, scene carry-forward
     useSpeech.ts           browser TTS + Groq audio playback
+    useVoiceInput.ts       browser speech recognition for spoken questions
     expr.ts                safe math expression compiler for plots
     ratelimit.ts           fixed-window per-IP limiter
     settings.ts            persisted preferences
@@ -216,13 +218,16 @@ The app is a normal Next.js app and deploys to Vercel, Fly, Render, or any Node 
 - A key entered in Settings stays in this browser's `localStorage` and is sent only to your own Lumen server.
 - A server key never reaches the browser.
 - Questions and lesson JSON are sent to Groq only when a key is configured.
-- Preview mode makes no external LLM calls.
+- Spoken questions are transcribed by your browser's speech-recognition service (Chrome, Edge, Safari). The audio never reaches the Lumen server.
+- Preview mode makes no external LLM calls; the only network use is your browser's own speech recognition when you tap the mic.
 
 ## Keyboard shortcuts
 
 | key | action |
 | --- | --- |
 | `K` | play / pause |
+| `M` | start / stop the microphone |
+| `Esc` | stop the microphone |
 | `←` / `→` | previous / next step |
 | `P` | pen |
 | `E` | eraser |
