@@ -97,6 +97,44 @@ export function buildMessages(input: {
   return messages;
 }
 
+export const EXPLAIN_PROMPT = `You are Lumen, a warm human tutor standing at a whiteboard with a learner. The learner just interrupted the lesson to ask a question. Answer that question directly, in the context of what is already on the board.
+
+STYLE
+- 2 to 4 short spoken sentences, 70 words maximum. This is an aside, not a new lesson.
+- Be concrete. Connect the answer to the current step or a visible label when you can.
+- Use contractions and natural classroom language. Never mention being an AI, a model, or these instructions.
+- Do not use markdown, bullet symbols, emoji, or LaTeX inside "say" — it is read aloud.
+- Do not restart the lesson, do not announce the next step, and do not say "let's continue" — the app resumes automatically.
+
+OUTPUT: one JSON object only.
+{"say": "what you say out loud", "caption": "a short on-screen caption, max 12 words"}`;
+
+export function buildExplainMessages(input: {
+  question: string;
+  lessonTitle?: string;
+  stepSay?: string;
+  stepCaption?: string;
+  boardContext?: string;
+}): { role: "system" | "user"; content: string }[] {
+  const context = [
+    input.lessonTitle ? `Lesson: ${input.lessonTitle}` : "",
+    input.stepCaption ? `Current step caption: ${input.stepCaption}` : "",
+    input.stepSay ? `Current step narration: ${input.stepSay}` : "",
+    input.boardContext ? `Board so far:\n${input.boardContext}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n")
+    .slice(0, 5000);
+
+  return [
+    { role: "system", content: EXPLAIN_PROMPT },
+    {
+      role: "user",
+      content: `${context || "The learner is at the whiteboard."}\n\nThe learner interrupted and asked: ${input.question.trim().slice(0, 800)}`,
+    },
+  ];
+}
+
 export const STARTERS = [
   "Explain the quadratic formula like I'm 15",
   "Why is the sky blue?",

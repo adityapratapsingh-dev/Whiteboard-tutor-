@@ -647,9 +647,55 @@ function choose(question: string): keyof typeof LESSONS {
 }
 
 export function demoLesson(question: string): Lesson {
-  const lesson = normalizeLesson(LESSONS[choose(question)]);
+  return normalizeLesson(LESSONS[choose(question)]);
+}
+
+const STOP_WORDS = new Set([
+  "about", "again", "also", "because", "been", "could", "does", "doing", "don't",
+  "from", "have", "here", "just", "like", "mean", "means", "more", "much", "need",
+  "please", "really", "should", "that", "their", "them", "then", "there", "these",
+  "they", "thing", "this", "those", "what", "when", "where", "which", "while",
+  "why", "with", "would", "your",
+]);
+
+/** A short in-context answer for preview mode, when no model key is available. */
+export function demoAside(
+  question: string,
+  lesson: Lesson | null,
+  stepIndex: number,
+): { say: string; caption: string } {
+  const step = lesson?.steps[Math.max(0, Math.min(stepIndex, (lesson?.steps.length ?? 1) - 1))];
+  const q = question.toLowerCase();
+
+  if (step && /repeat|again|didn'?t (get|hear|catch)|confus|lost|simpler|slow|explain/.test(q)) {
+    return {
+      say: `Of course. Let's take this one more time, slowly. ${step.say}`,
+      caption: step.caption || "Let's take it once more",
+    };
+  }
+
+  const words = (q.match(/[a-z]{4,}/g) ?? []).filter((word) => !STOP_WORDS.has(word));
+  if (lesson && words.length) {
+    let best: { say: string; caption: string; score: number } | null = null;
+    for (const candidate of lesson.steps) {
+      const haystack = `${candidate.caption} ${candidate.say}`.toLowerCase();
+      const score = words.reduce((total, word) => total + (haystack.includes(word) ? 1 : 0), 0);
+      if (score > 0 && (!best || score > best.score)) {
+        best = { say: candidate.say, caption: candidate.caption || "Here's that part again", score };
+      }
+    }
+    if (best) return { say: best.say, caption: best.caption };
+  }
+
+  if (step) {
+    return {
+      say: `Good question. We're on "${step.caption || step.say}". I can go deeper once a Groq key is connected, but the short version is this: ${step.say}`,
+      caption: "Let's stay with this step",
+    };
+  }
+
   return {
-    ...lesson,
-    greeting: `Quick note, I'm in preview mode, so this is a ready-made lesson. Add a free Groq key in Settings and I'll teach anything you ask. ${lesson.greeting}`,
+    say: "Good question. Add a Groq key in Settings and I'll answer that properly, then pick up right where we left off.",
+    caption: "Good question",
   };
 }

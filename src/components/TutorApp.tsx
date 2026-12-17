@@ -6,15 +6,19 @@ import StagePanel from "./StagePanel";
 import SettingsSheet from "./SettingsSheet";
 import Toasts, { type Toast } from "./Toasts";
 import VoiceDock from "./VoiceDock";
+import AsideCard, { type AsideState } from "./AsideCard";
 import { STARTERS } from "@/lib/prompt";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type AppSettings } from "@/lib/settings";
 import { useSpeech } from "@/lib/useSpeech";
 import { useVoiceInput } from "@/lib/useVoiceInput";
 import { boardContextFor, estimateSpeechMs, sceneAt, spokenWordIndex, tokenizeCaption } from "@/lib/player";
-import { THEME_IDS, THEME_LABELS } from "@/lib/board/theme";
 import type { Lesson, SceneSpec } from "@/lib/lesson";
+import { clearSession, loadSession, saveSession } from "@/lib/session";
 
-type Status = "idle" | "thinking" | "speaking" | "paused";
+type Status = "idle" | "thinking" | "speaking" | "paused" | "explaining";
+type AskIntent = "auto" | "new" | "extend" | "interrupt";
+
+const RATES = [0.8, 0.9, 0.95, 1.05, 1.15, 1.25];
 
 export default function TutorApp() {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -29,8 +33,7 @@ export default function TutorApp() {
   const [finished, setFinished] = useState(false);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
-  const [demo, setDemo] = useState(true);
-  const [model, setModel] = useState("preview");
+  const [aside, setAside] = useState<AsideState | null>(null);
   const [serverKey, setServerKey] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -45,6 +48,9 @@ export default function TutorApp() {
   const busyRef = useRef(false);
   const runIdRef = useRef(0);
   const askIdRef = useRef(0);
+  const asideTimerRef = useRef<number | null>(null);
+  const resumeRef = useRef<{ stepIndex: number; wasPlaying: boolean } | null>(null);
+  const restoredRef = useRef(false);
   const advanceTimerRef = useRef<number | null>(null);
   const safetyTimerRef = useRef<number | null>(null);
   const toastIdRef = useRef(0);
@@ -65,6 +71,31 @@ export default function TutorApp() {
   useEffect(() => {
     if (hydrated) saveSettings(settings);
   }, [settings, hydrated]);
+
+  useEffect(() => {
+    if (!hydrated || restoredRef.current) return;
+    restoredRef.current = true;
+    const saved = loadSession();
+    if (!saved) return;
+    const { lesson: savedLesson, stepIndex: savedStep } = saved;
+    lessonRef.current = savedLesson;
+    stepIndexRef.current = savedStep;
+    setLesson(savedLesson);
+    setStepIndex(savedStep);
+    setScene(sceneAt(savedLesson.steps, savedStep));
+    setCaption(savedLesson.steps[savedStep]?.caption || savedLesson.steps[savedStep]?.say || "");
+    setStatus("paused");
+    setFinished(false);
+    window.setTimeout(() => {
+      boardRef.current?.showStep(savedLesson.steps, savedStep, false);
+    }, 60);
+    toast("Picked up where you left off.", "info");
+  }, [hydrated, toast]);
+
+  useEffect(() => {
+    if (!hydrated || !lesson) return;
+    saveSession(lesson, stepIndex);
+  }, [hydrated, lesson, stepIndex]);
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -104,10 +135,9 @@ export default function TutorApp() {
     let live = true;
     fetch("/api/health")
       .then((r) => r.json())
-      .then((data: { serverKey?: boolean; demo?: boolean }) => {
+      .then((data: { serverKey?: boolean }) => {
         if (!live) return;
         setServerKey(!!data.serverKey);
-        setDemo(settings.apiKey ? false : !!data.demo);
       })
       .catch(() => undefined);
     return () => {
@@ -199,6 +229,135 @@ export default function TutorApp() {
   );
   playStepRef.current = playStep;
 
+  const clearAsideTimer = useCallback(() => {
+    if (asideTimerRef.current) {
+      window.clearTimeout(asideTimerRef.current);
+      asideTimerRef.current = null;
+    }
+  }, []);
+
+  const continueLesson = useCallback(
+    (play = true, force = false) => {
+      clearAsideTimer();
+      askIdRef.current += 1;
+      busyRef.current = false;
+      setBusy(false);
+      const target = lessonRef.current;
+      const resume = resumeRef.current;
+      resumeRef.current = null;
+      setAside(null);
+      if (!target) {
+        setStatus("idle");
+        return;
+      }
+      const index = Math.max(0, Math.min(target.steps.length - 1, resume?.stepIndex ?? stepIndexRef.current));
+      if (play && (force || resume?.wasPlaying)) {
+        setPlay(true);
+        playStepRef.current(index, target, true);
+        return;
+      }
+      stepIndexRef.current = index;
+      setStepIndex(index);
+      setScene(sceneAt(target.steps, index));
+      setCaption(target.steps[index]?.caption || target.steps[index]?.say || "");
+      setHighlight(-1);
+      setStatus("paused");
+    },
+    [clearAsideTimer, setPlay],
+  );
+
+  const interrupt = useCallback(
+    async (question: string) => {
+      const target = lessonRef.current;
+      if (!target) {
+        askRef.current(question);
+        return;
+      }
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setBusy(true);
+      cancelMic();
+      clearAsideTimer();
+
+      const previous = resumeRef.current;
+      const wasPlaying = previous?.wasPlaying ?? playingRef.current;
+      const atStep = previous?.stepIndex ?? stepIndexRef.current;
+      resumeRef.current = { stepIndex: atStep, wasPlaying };
+
+      runIdRef.current += 1;
+      clearTimers();
+      speech.cancel();
+      setPlay(false);
+      setAside({ question, say: "", caption: "", status: "thinking" });
+      setStatus("thinking");
+
+      const askId = askIdRef.current + 1;
+      askIdRef.current = askId;
+      const step = target.steps[atStep];
+
+      try {
+        const res = await fetch("/api/explain", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(settings.apiKey ? { "x-groq-key": settings.apiKey } : {}),
+          },
+          body: JSON.stringify({
+            question,
+            lessonTitle: target.title,
+            stepSay: step?.say ?? "",
+            stepCaption: step?.caption ?? "",
+            boardContext: boardContextFor(target, atStep),
+          }),
+        });
+        const data = (await res.json()) as {
+          aside?: { say: string; caption?: string };
+          warning?: string;
+          error?: string;
+        };
+        if (askIdRef.current !== askId) return;
+        if (!res.ok || !data.aside?.say) {
+          toast(data.error || "I couldn't answer that just now.", "error");
+          if (res.status === 401) setSettingsOpen(true);
+          continueLesson(wasPlaying);
+          return;
+        }
+        if (data.warning) toast(data.warning, "warn");
+
+        const answer = data.aside;
+        setAside({ question, say: answer.say, caption: answer.caption || "", status: "speaking" });
+        setStatus("explaining");
+
+        let finished = false;
+        const finish = () => {
+          if (finished || askIdRef.current !== askId) return;
+          finished = true;
+          setAside((current) => (current ? { ...current, status: "ready" } : current));
+          if (wasPlaying) {
+            asideTimerRef.current = window.setTimeout(() => {
+              if (askIdRef.current === askId) continueLesson(true);
+            }, 900);
+          } else {
+            setStatus("paused");
+          }
+        };
+
+        speech.speak({ text: answer.say, onEnd: finish, onError: finish });
+      } catch {
+        if (askIdRef.current === askId) {
+          toast("Couldn't reach the tutor. Check your connection and try again.", "error");
+          continueLesson(wasPlaying);
+        }
+      } finally {
+        if (askIdRef.current === askId) {
+          busyRef.current = false;
+          setBusy(false);
+        }
+      }
+    },
+    [cancelMic, clearAsideTimer, clearTimers, continueLesson, setPlay, settings.apiKey, speech, toast],
+  );
+
   const pause = useCallback(() => {
     runIdRef.current += 1;
     clearTimers();
@@ -210,13 +369,17 @@ export default function TutorApp() {
   const resume = useCallback(() => {
     const target = lessonRef.current;
     if (!target) return;
+    if (aside) {
+      continueLesson(true, true);
+      return;
+    }
     cancelMic();
     setPlay(true);
     setStatus("speaking");
     const index = finished ? 0 : stepIndexRef.current;
     setFinished(false);
     playStepRef.current(index, target, true);
-  }, [cancelMic, finished, setPlay]);
+  }, [aside, cancelMic, continueLesson, finished, setPlay]);
 
   const togglePlay = useCallback(() => {
     if (playingRef.current) pause();
@@ -230,31 +393,57 @@ export default function TutorApp() {
       return;
     }
     if (busyRef.current) return;
+    if (micChecked && !micSupported) {
+      startMic();
+      return;
+    }
     if (playingRef.current) pause();
     else speech.cancel();
+    clearAsideTimer();
+    setAside((current) => (current && current.status === "speaking" ? { ...current, status: "ready" } : current));
     startMic();
-  }, [micListening, pause, speech.cancel, startMic, stopMic]);
+  }, [clearAsideTimer, micChecked, micListening, micSupported, pause, speech.cancel, startMic, stopMic]);
 
   const goTo = useCallback(
     (index: number, speak = playingRef.current) => {
       const target = lessonRef.current;
       if (!target) return;
       if (speak) cancelMic();
+      clearAsideTimer();
+      speech.cancel();
+      resumeRef.current = null;
+      setAside(null);
       const clamped = Math.max(0, Math.min(target.steps.length - 1, index));
       setFinished(false);
       playStepRef.current(clamped, target, speak);
       if (speak) setPlay(true);
       else setStatus("paused");
     },
-    [cancelMic, setPlay],
+    [cancelMic, clearAsideTimer, setPlay, speech.cancel],
   );
 
+  const explainAgain = useCallback(() => {
+    if (!lessonRef.current || busyRef.current) return;
+    void interrupt("Explain this step again in simpler words, like I'm new to it.");
+  }, [interrupt]);
+
   const ask = useCallback(
-    async (raw?: string) => {
+    async (raw?: string, intent: AskIntent = "auto") => {
       const question = (raw ?? input).trim();
       if (!question || busyRef.current) return;
+      const hasLesson = !!lessonRef.current;
+      const wantsInterrupt = hasLesson && (intent === "interrupt" || (intent === "auto" && !extend));
+      if (wantsInterrupt) {
+        setInput("");
+        await interrupt(question);
+        return;
+      }
+
       busyRef.current = true;
       cancelMic();
+      clearAsideTimer();
+      resumeRef.current = null;
+      setAside(null);
       const askId = askIdRef.current + 1;
       askIdRef.current = askId;
       clearTimers();
@@ -264,7 +453,7 @@ export default function TutorApp() {
       setBusy(true);
       setInput("");
 
-      const useExtend = extend && !!lessonRef.current;
+      const useExtend = hasLesson && (intent === "extend" || (intent === "auto" && extend));
       try {
         const res = await fetch("/api/tutor", {
           method: "POST",
@@ -316,8 +505,6 @@ export default function TutorApp() {
         setStepIndex(startIndex);
         setScene(sceneAt(nextLesson.steps, startIndex));
         setCaption(nextLesson.steps[startIndex]?.caption || nextLesson.steps[startIndex]?.say || "");
-        setDemo(!!data.demo);
-        setModel(data.model || "preview");
         setExtend(false);
         setFinished(false);
 
@@ -335,7 +522,7 @@ export default function TutorApp() {
         }
       }
     },
-    [cancelMic, clearTimers, extend, input, setPlay, settings.apiKey, speech.cancel, toast],
+    [cancelMic, clearAsideTimer, clearTimers, extend, input, interrupt, setPlay, settings.apiKey, speech.cancel, toast],
   );
   askRef.current = ask;
 
@@ -344,6 +531,9 @@ export default function TutorApp() {
     busyRef.current = false;
     runIdRef.current += 1;
     askIdRef.current += 1;
+    clearAsideTimer();
+    resumeRef.current = null;
+    setAside(null);
     clearTimers();
     speech.cancel();
     setPlay(false);
@@ -361,7 +551,8 @@ export default function TutorApp() {
     setExtend(false);
     boardRef.current?.clearAi();
     boardRef.current?.fit();
-  }, [cancelMic, clearTimers, setPlay, speech]);
+    clearSession();
+  }, [cancelMic, clearAsideTimer, clearTimers, setPlay, speech]);
 
   const toggleVoice = useCallback(() => {
     if (settings.speech.engine === "off") {
@@ -371,15 +562,20 @@ export default function TutorApp() {
       lastEngineRef.current = settings.speech.engine === "groq" ? "groq" : "browser";
       if (playingRef.current) pause();
       speech.cancel();
+      setAside((current) => (current && current.status === "speaking" ? { ...current, status: "ready" } : current));
       setSettings((s) => ({ ...s, speech: { ...s.speech, engine: "off" } }));
     }
   }, [pause, settings.speech.engine, speech]);
 
-  const cycleTheme = useCallback(() => {
-    setSettings((s) => ({
-      ...s,
-      theme: THEME_IDS[(THEME_IDS.indexOf(s.theme) + 1) % THEME_IDS.length],
-    }));
+  const cycleRate = useCallback(() => {
+    setSettings((s) => {
+      const next = RATES.find((rate) => rate > s.speech.rate + 0.001) ?? RATES[0];
+      return { ...s, speech: { ...s.speech, rate: next } };
+    });
+  }, []);
+
+  const toggleCaptions = useCallback(() => {
+    setSettings((s) => ({ ...s, captions: !s.captions }));
   }, []);
 
   useEffect(() => {
@@ -388,15 +584,23 @@ export default function TutorApp() {
       if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const key = event.key.toLowerCase();
-      if (key === "k") {
+      if (key === "k" || event.key === " ") {
         event.preventDefault();
         togglePlay();
       } else if (key === "m") {
         event.preventDefault();
         beginListening();
-      } else if (event.key === "Escape" && micListening) {
+      } else if (event.key === "?") {
         event.preventDefault();
-        stopMic();
+        explainAgain();
+      } else if (event.key === "Escape") {
+        if (aside) {
+          event.preventDefault();
+          continueLesson(false);
+        } else if (micListening) {
+          event.preventDefault();
+          stopMic();
+        }
       } else if (event.key === "ArrowRight") {
         event.preventDefault();
         goTo(stepIndexRef.current + 1);
@@ -407,9 +611,15 @@ export default function TutorApp() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [beginListening, goTo, micListening, stopMic, togglePlay]);
+  }, [aside, beginListening, continueLesson, explainAgain, goTo, micListening, stopMic, togglePlay]);
 
-  useEffect(() => () => clearTimers(), [clearTimers]);
+  useEffect(
+    () => () => {
+      clearTimers();
+      if (asideTimerRef.current) window.clearTimeout(asideTimerRef.current);
+    },
+    [clearTimers],
+  );
 
   const captionTokens = useMemo(() => tokenizeCaption(caption), [caption]);
   const hasKey = !!settings.apiKey || serverKey;
@@ -429,7 +639,15 @@ export default function TutorApp() {
   }, [hasKey, hydrated, settings.speech.engine, settings.speech.voiceURI, toast]);
   const voiceOn = settings.speech.engine !== "off";
   const statusLabel =
-    status === "thinking" ? "thinking" : status === "speaking" ? "speaking" : status === "paused" ? "paused" : "ready";
+    status === "thinking"
+      ? "thinking"
+      : status === "speaking"
+        ? "speaking"
+        : status === "paused"
+          ? "paused"
+          : status === "explaining"
+            ? "answering"
+            : "ready";
 
   return (
     <div className="app">
@@ -442,21 +660,10 @@ export default function TutorApp() {
               <circle cx="30.5" cy="10.5" r="2.4" fill="currentColor" />
             </svg>
           </div>
-          <div className="brand-text">
-            <span className="brand-name">Lumen</span>
-            <span className="brand-sub">whiteboard tutor</span>
-          </div>
-        </div>
-
-        <div className="top-center">
-          <span className="top-quote">Teach me anything.</span>
+          <span className="brand-name">Lumen</span>
         </div>
 
         <div className="top-actions">
-          <button type="button" className={`key-pill ${demo ? "demo" : "ok"}`} onClick={() => setSettingsOpen(true)} title="Groq key settings">
-            <span className="key-dot" />
-            {demo ? "Preview mode" : hasKey ? (settings.apiKey ? "Your key" : "Server key") : "No key"}
-          </button>
           <button
             type="button"
             className={`top-btn ${voiceOn ? "on" : "off"}`}
@@ -480,13 +687,17 @@ export default function TutorApp() {
             </svg>
             <span>{voiceOn ? "Voice" : "Muted"}</span>
           </button>
-          <button type="button" className="top-btn theme-btn" onClick={cycleTheme} title={`Board theme: ${THEME_LABELS[settings.theme]}`}>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="8" />
-              <path d="M12 4v16M4 12h16" />
-              <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" opacity=".45" />
-            </svg>
-            <span>{THEME_LABELS[settings.theme]}</span>
+          <button type="button" className="top-btn pace-btn" onClick={cycleRate} title="Teaching pace">
+            {settings.speech.rate.toFixed(2)}×
+          </button>
+          <button
+            type="button"
+            className={`top-btn cc-btn ${settings.captions ? "on" : ""}`}
+            onClick={toggleCaptions}
+            aria-pressed={settings.captions}
+            title={settings.captions ? "Hide captions" : "Show captions"}
+          >
+            CC
           </button>
           <button type="button" className="top-btn icon-only" onClick={() => setSettingsOpen(true)} aria-label="Settings" title="Settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -495,8 +706,8 @@ export default function TutorApp() {
             </svg>
           </button>
           {lesson && (
-            <button type="button" className="new-btn" onClick={resetAll} title="Start a new board">
-              + New
+            <button type="button" className="new-btn" onClick={resetAll} title="Start a new lesson" aria-label="Start a new lesson">
+              New lesson
             </button>
           )}
         </div>
@@ -506,10 +717,7 @@ export default function TutorApp() {
         <section className="board-column" aria-label="Whiteboard">
           <div className="board-head">
             <div className="board-title">
-              <span className="eyebrow">
-                {lesson ? `Lesson · step ${stepIndex + 1} of ${lesson.steps.length}` : "The board"}
-              </span>
-              <h1>{lesson?.title ?? "Ask Lumen anything"}</h1>
+              <h1>{lesson?.title ?? "Whiteboard"}</h1>
               {lesson?.greeting && <p className="board-greeting">{lesson.greeting}</p>}
             </div>
             <div className="board-head-actions">
@@ -541,8 +749,8 @@ export default function TutorApp() {
             {!lesson && !busy && (
               <div className="board-empty">
                 <div className="empty-mark" aria-hidden="true">?</div>
-                <h2>What should we draw?</h2>
-                <p>Tap the mic and ask out loud, or pick a question. Lumen draws it on the board and explains it there.</p>
+                <h2>What are we learning?</h2>
+                <p>Ask out loud, or type below. Lumen draws it on the board and explains it there.</p>
                 <div className="empty-talk">
                   <button
                     type="button"
@@ -556,13 +764,13 @@ export default function TutorApp() {
                       <path d="M12 17.5V21" />
                       <path d="M8.5 21h7" />
                     </svg>
-                    {micListening ? "Listening…" : "Talk to Lumen"}
+                    {micListening ? "Listening…" : "Ask a question"}
                   </button>
                   <span>
                     {!micChecked
                       ? "or type your question below"
                       : micSupported
-                        ? "or type your question below · press M to talk"
+                        ? "or type below · press M to talk"
                         : "Voice input needs Chrome, Edge, or Safari — type below"}
                   </span>
                 </div>
@@ -579,7 +787,7 @@ export default function TutorApp() {
               </div>
             )}
 
-            {busy && (
+            {busy && !aside && (
               <div className="board-thinking" role="status" aria-live="polite">
                 <div className="chalk-spinner" aria-hidden="true" />
                 <div>
@@ -589,7 +797,7 @@ export default function TutorApp() {
               </div>
             )}
 
-            {lesson && (
+            {lesson && !aside && settings.captions && (
               <div className={`caption-bar ${status === "speaking" ? "is-speaking" : ""}`} aria-live="polite">
                 <span className="caption-label">
                   {status === "paused" ? "paused" : "Lumen"}
@@ -610,6 +818,15 @@ export default function TutorApp() {
                   ))}
                 </p>
               </div>
+            )}
+
+            {aside && (
+              <AsideCard
+                aside={aside}
+                willResume={resumeRef.current?.wasPlaying ?? false}
+                onContinue={() => continueLesson(true)}
+                onDismiss={() => continueLesson(false)}
+              />
             )}
 
             {scene && (
@@ -635,7 +852,9 @@ export default function TutorApp() {
 
           <div className="transport" aria-label="Lesson playback">
             <button type="button" className="round-btn" onClick={() => goTo(stepIndex - 1)} disabled={!lesson || stepIndex === 0} aria-label="Previous step">
-              ‹
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
             </button>
             <button
               type="button"
@@ -652,7 +871,9 @@ export default function TutorApp() {
               disabled={!lesson || stepIndex >= (lesson?.steps.length ?? 1) - 1}
               aria-label="Next step"
             >
-              ›
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M9 5l7 7-7 7" />
+              </svg>
             </button>
 
             <div className="transport-mid">
@@ -675,7 +896,17 @@ export default function TutorApp() {
             <button type="button" className="round-btn" onClick={() => goTo(stepIndex, true)} disabled={!lesson} aria-label="Replay this step" title="Replay this step">
               ⟲
             </button>
-            <span className="transport-hint">{micSupported ? "K play · M talk" : "K play"}</span>
+            <button
+              type="button"
+              className="round-btn explain-btn"
+              onClick={explainAgain}
+              disabled={!lesson || busy || !!aside}
+              aria-label="Explain this step again"
+              title="Explain this step again (?)"
+            >
+              ?
+            </button>
+            <span className="transport-hint">{micSupported ? "Space play · M ask" : "Space play"}</span>
           </div>
         </section>
 
@@ -684,11 +915,8 @@ export default function TutorApp() {
           stepIndex={stepIndex}
           scene={scene}
           finished={finished}
-          model={model}
-          demo={demo}
           onSeek={(index) => goTo(index, playingRef.current)}
-          onAsk={(question) => ask(question)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onAsk={(question) => ask(question, "new")}
           onCloseStage={() => setMobileStage(false)}
         />
       </main>

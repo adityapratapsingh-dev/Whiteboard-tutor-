@@ -35,12 +35,14 @@ export default function VoiceDock({
   onToggleMic: () => void;
 }) {
   const placeholder = listening
-    ? interim || "Listening… speak your question"
+    ? interim || "Listening… ask your question"
     : busy
-      ? "Lumen is at the board…"
-      : supported
-        ? "Ask Lumen — tap the mic and talk, or type"
-        : "Ask Lumen — type your question";
+      ? "Lumen is thinking…"
+      : hasLesson && !extend
+        ? "Ask anything — I'll pause and answer"
+        : supported
+          ? "Ask a question — talk or type"
+          : "Ask a question — type here";
 
   return (
     <div className={`voice-dock ${listening ? "listening" : ""}`}>
@@ -50,7 +52,7 @@ export default function VoiceDock({
         onClick={onToggleMic}
         disabled={busy && !listening}
         aria-pressed={listening}
-        aria-label={listening ? "Stop listening" : "Talk to Lumen"}
+        aria-label={listening ? "Stop listening" : "Ask a question"}
         title={
           supported
             ? listening
@@ -74,7 +76,7 @@ export default function VoiceDock({
           onChange={(event) => onChange(event.target.value)}
           readOnly={listening}
           placeholder={placeholder}
-          aria-label="Ask Lumen a question"
+          aria-label="Ask a question"
           maxLength={800}
           autoComplete="off"
           enterKeyHint="send"
@@ -95,10 +97,11 @@ export default function VoiceDock({
           className={`voice-extend ${extend ? "on" : ""}`}
           onClick={onToggleExtend}
           aria-pressed={extend}
-          title={extend ? "New questions add to this board" : "Start each question on a fresh board"}
+          aria-label={extend ? "Stop building on this lesson" : "Build on this lesson"}
+          title={extend ? "New questions add to this lesson" : "Answer a question, then continue this lesson"}
         >
           <span className="pin" aria-hidden="true" />
-          add to board
+          {extend ? "building on this" : "build on this"}
         </button>
       )}
 
